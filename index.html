@@ -111,21 +111,15 @@ async function home() {
   try { st = await rpc("santa_state"); } catch (e) { errEl.textContent = "Can't reach the server. Check your internet and refresh."; return; }
   if (st.now_ms) syncClock(st.now_ms);
   if (st.opens_ms && st.opens_ms > st.now_ms) { return countdownScreen(st.opens_ms); }
-  const done = new Set(st.done);
   const list = el("div", { class: "grid" });
   st.people.forEach(n => {
-    const isDone = done.has(n);
-    const b = el("button", { class: "name" }, [
-      el("span", { text: n }),
-      el("span", { class: "tag", text: isDone ? "✓ picked · see yours" : "" })
-    ]);
-    b.addEventListener("click", () => isDone ? revealScreen(n) : enterQueue(n));
+    const b = el("button", { class: "name" }, [el("span", { text: n })]);
+    b.addEventListener("click", () => enterQueue(n));
     list.append(b);
   });
-  const left = st.people.length - st.done.length;
   show(
     el("h2", { text: "Who are you?" }),
-    el("p", { class: "sub", text: left === 0 ? "Everyone has picked! 🎉" : "Tap your own name." }),
+    el("p", { class: "sub", text: "Tap your own name." }),
     list
   );
 }
@@ -205,7 +199,7 @@ async function tryClaim() {
   catch (e) { errEl.textContent = "Connection problem, retrying…"; pollTimer = setTimeout(tryClaim, 3000); return; }
   if (r.status === "ok") { startPicking(r); }
   else if (r.status === "busy") { waitingScreen(me); pollTimer = setTimeout(tryClaim, 1500 + Math.random()*1000); }
-  else if (r.status === "done") { errEl.textContent = ""; home(); setTimeout(() => errEl.textContent = "That name has already picked.", 50); }
+  else if (r.status === "done") { errEl.textContent = ""; revealScreen(me); }
   else { home(); }
 }
 
