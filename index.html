@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secret Santa 🎅</title>
+<style>
+  :root { --red:#c62828; --green:#1b5e20; --gold:#ffd54f; --bg:#fffaf0; --ink:#2b2220; --card:#ffffff; --line:#eadfd3; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:radial-gradient(circle at 50% 0%, #1f6b4b 0%, #0b3d2e 60%, #072a20 100%) fixed; color:var(--ink); min-height:100vh; }
+  header { position:relative; z-index:2; color:#fff; text-align:center; padding:26px 16px 16px; }
+  header::before { content:""; position:absolute; top:0; left:0; right:0; height:8px; background:repeating-linear-gradient(90deg,#e53935 0 18px,#ffd54f 18px 36px,#43a047 36px 54px,#ffffff 54px 72px); }
+  header h1 { margin:0; font-size:28px; text-shadow:0 2px 0 rgba(0,0,0,.25); }
+  header p { margin:6px 0 0; opacity:.92; font-size:14px; color:#ffe9a8; }
+  main { position:relative; z-index:2; width:calc(100% - 28px); max-width:480px; margin:0 auto 28px; padding:18px 16px 28px; background:var(--bg); border-radius:20px; border:3px solid var(--gold); box-shadow:0 8px 30px rgba(0,0,0,.35); }
+  .flake { position:fixed; top:-24px; z-index:1; color:#fff; opacity:.85; pointer-events:none; user-select:none; animation:fall linear infinite; }
+  @keyframes fall { to { transform:translateY(110vh) translateX(30px) rotate(360deg); } }
+  .tree { font-size:56px; margin:2px 0 0; }
+  .count { display:flex; gap:8px; justify-content:center; margin:14px 0 6px; }
+  .cd { background:#b71c1c; color:#fff; border:2px solid var(--gold); border-radius:12px; padding:10px 4px; min-width:66px; text-align:center; }
+  .cd b { display:block; font-size:30px; font-variant-numeric:tabular-nums; line-height:1.1; }
+  .cd span { font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:#ffe9a8; }
+  #fx { position:fixed; inset:0; width:100%; height:100%; pointer-events:none; z-index:50; }
+  .fxmsg { position:fixed; left:0; right:0; top:34%; text-align:center; z-index:51; color:#fff; font-size:34px; font-weight:800; text-shadow:0 3px 14px rgba(0,0,0,.6); pointer-events:none; animation:pop .6s ease-out; }
+  @keyframes pop { from { transform:scale(.4); opacity:0; } to { transform:scale(1); opacity:1; } }
+  @media (prefers-reduced-motion: reduce) { .flake { display:none; } }
+  h2 { margin:6px 0 4px; font-size:20px; }
+  .sub { color:#6b5d57; font-size:14px; margin:0 0 14px; }
+  .grid { display:grid; gap:10px; }
+  button { font:inherit; cursor:pointer; }
+  .name { display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left; padding:14px 16px; border-radius:14px; border:1.5px solid var(--line); background:var(--card); font-size:17px; font-weight:600; color:var(--ink); }
+  .name:active { transform:scale(.98); }
+  .name[disabled] { opacity:.45; cursor:not-allowed; background:#f1ebe4; }
+  .tag { font-size:12px; font-weight:600; color:var(--green); }
+  .primary { width:100%; padding:14px; border:0; border-radius:14px; background:var(--green); color:#fff; font-size:17px; font-weight:700; }
+  .ghost { width:100%; padding:12px; border:1.5px solid var(--line); border-radius:14px; background:transparent; color:var(--ink); font-size:15px; font-weight:600; }
+  .box { background:var(--card); border:1.5px solid var(--line); border-radius:16px; padding:20px; text-align:center; }
+  .big { font-size:44px; margin:4px 0; }
+  .who { font-size:30px; font-weight:800; color:var(--red); margin:8px 0 4px; word-break:break-word; }
+  .warn { background:#fff3cd; border:1.5px solid #f0d77a; border-radius:14px; padding:12px 14px; font-size:14px; margin-bottom:14px; }
+  .spinner { width:34px; height:34px; border:4px solid var(--line); border-top-color:var(--red); border-radius:50%; margin:12px auto; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .hidden { display:none; }
+  .err { color:#b00020; font-size:14px; text-align:center; margin-top:10px; min-height:18px; }
+  .back { background:none; border:0; color:#6b5d57; font-size:14px; padding:4px 0 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎄 Secret Santa 🎁</h1>
+  <p>Pick your name, then pick who you'll gift</p>
+</header>
+<main>
+  <div id="view"></div>
+  <div class="err" id="err"></div>
+</main>
+
+<script>
+// ====== CONFIG ======
+const SUPABASE_URL = "https://tcpfikahxdavijjwrqia.supabase.co";
+const SUPABASE_KEY = "sb_publishable_G4238vEdgx-Km8iclgFCSA_ZKeZRspW";
+// ====================
+
+const view = document.getElementById("view");
+const errEl = document.getElementById("err");
+const token = (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==="x"? r : (r&3|8)).toString(16); }));
+
+let me = null;          // chosen name
+let heartbeat = null;   // interval while holding the turn
+let pollTimer = null;   // timer while waiting
+let holding = false;
+let cdTimer = null;     // countdown ticker
+let serverBase = 0;     // server time (ms) at the last sync
+let syncPerf = 0;       // phone stopwatch reading at the last sync (not the phone clock)
+function syncClock(serverNowMs) { serverBase = serverNowMs; syncPerf = performance.now(); }
+function serverNow() { return serverBase + (performance.now() - syncPerf); }
+
+function rpc(fn, body, opts) {
+  return fetch(SUPABASE_URL + "/rest/v1/rpc/" + fn, Object.assign({
+    method: "POST",
+    headers: { "apikey": SUPABASE_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  }, opts || {})).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.status === 204 ? null : r.json(); });
+}
+
+function el(tag, attrs, children) {
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) {
+    if (attrs[k] === null || attrs[k] === undefined) continue;
+    if (k === "text") e.textContent = attrs[k];
+    else if (k === "class") e.className = attrs[k];
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), attrs[k]);
+    else e.setAttribute(k, attrs[k]);
+  }
+  (children || []).forEach(c => e.append(c));
+  return e;
+}
+function show(...nodes) { view.replaceChildren(...nodes); errEl.textContent = ""; }
+function stopTimers() { clearInterval(heartbeat); clearTimeout(pollTimer); clearInterval(cdTimer); heartbeat = null; pollTimer = null; cdTimer = null; }
+
+function saved() { try { return JSON.parse(localStorage.getItem("santa_result") || "null"); } catch (e) { return null; } }
+function saveResult(name, receiver) { try { localStorage.setItem("santa_result", JSON.stringify({ name, receiver })); } catch (e) {} }
+
+// ---------- Screen 1: choose your name ----------
+async function home() {
+  stopTimers(); me = null;
+  const s = saved();
+  if (s) { return result(s.name, s.receiver, true); }
+  show(el("div", { class: "box" }, [el("div", { class: "spinner" }), el("div", { text: "Loading…" })]));
+  let st;
+  try { st = await rpc("santa_state"); } catch (e) { errEl.textContent = "Can't reach the server. Check your internet and refresh."; return; }
+  if (st.now_ms) syncClock(st.now_ms);
+  if (st.opens_ms && st.opens_ms > st.now_ms) { return countdownScreen(st.opens_ms); }
+  const done = new Set(st.done);
+  const list = el("div", { class: "grid" });
+  st.people.forEach(n => {
+    const isDone = done.has(n);
+    const b = el("button", { class: "name" }, [
+      el("span", { text: n }),
+      el("span", { class: "tag", text: isDone ? "✓ picked · see yours" : "" })
+    ]);
+    b.addEventListener("click", () => isDone ? revealScreen(n) : enterQueue(n));
+    list.append(b);
+  });
+  const left = st.people.length - st.done.length;
+  show(
+    el("h2", { text: "Who are you?" }),
+    el("p", { class: "sub", text: left === 0 ? "Everyone has picked! 🎉" : "Tap your own name." }),
+    list
+  );
+}
+
+// ---------- Screen 2: queue / wait ----------
+function waitingScreen(name) {
+  show(
+    el("div", { class: "box" }, [
+      el("div", { class: "big", text: "⏳" }),
+      el("h2", { text: "Hahaha you won't be the first, please wait 😆" }),
+      el("p", { class: "sub", text: "Someone else is picking right now. Please wait for the person before you to finish. Don't close this page, you'll go in automatically." }),
+      el("div", { class: "spinner" })
+    ]),
+    el("div", { style: "height:12px" }),
+    el("button", { class: "ghost", text: "← Leave the queue", onclick: () => { stopTimers(); home(); } })
+  );
+}
+
+// ---------- Screen 1b: who did you get last year? ----------
+function lastYearScreen(r) {
+  const NONE = "__none__";
+  const sel = el("select", { style: "width:100%;padding:14px;font-size:17px;border-radius:14px;border:1.5px solid #eadfd3;background:#fff;color:#2b2220;" });
+  sel.append(el("option", { value: "", text: "Choose…" }));
+  allPeople.filter(n => n !== me).forEach(n => sel.append(el("option", { value: n, text: n })));
+  sel.append(el("option", { value: NONE, text: "I don't remember / I didn't have one" }));
+  const go = el("button", { class: "primary", text: "Continue", onclick: async () => {
+    if (!sel.value) { errEl.textContent = "Please choose one option first."; return; }
+    myLast = sel.value === NONE ? "" : sel.value;
+    try {
+      const s = await rpc("santa_set_last", { p_name: me, p_token: token, p_last: myLast });
+      if (s.status !== "ok") { backToQueue(); return; }
+      myAvoid = s.avoid || null;
+    } catch (e) { errEl.textContent = "Connection problem. Tap Continue again."; return; }
+    lastDone = true;
+    proceed(r);
+  } });
+  show(
+    el("div", { class: "warn", text: "🔒 It's your turn, " + me + ". Everyone else is waiting, so please finish within 3 minutes and don't close this page." }),
+    el("h2", { text: "Hi " + me + " 👋" }),
+    el("p", { class: "sub", text: "Last year, who did you get as your Secret Santa? We'll skip that person so you get someone new." }),
+    sel,
+    el("div", { style: "height:14px" }),
+    go,
+    el("div", { style: "height:8px" }),
+    el("button", { class: "ghost", text: "← Not me, go back", onclick: leaveTurn })
+  );
+}
+
+let myAvoid = null;
+let myLast = "";
+let lastDone = false;
+let holdStart = 0;
+
+async function leaveTurn() {
+  stopTimers(); holding = false;
+  try { await rpc("santa_release", { p_token: token }); } catch (e) {}
+  home();
+}
+
+function backToQueue() {
+  holding = false; stopTimers(); errEl.textContent = "";
+  waitingScreen(me); pollTimer = setTimeout(tryClaim, 1500);
+}
+
+async function enterQueue(name) {
+  me = name;
+  myLast = "";
+  myAvoid = null;
+  lastDone = false;
+  stopTimers();
+  tryClaim();
+}
+
+async function tryClaim() {
+  let r;
+  try { r = await rpc("santa_claim", { p_name: me, p_token: token }); }
+  catch (e) { errEl.textContent = "Connection problem, retrying…"; pollTimer = setTimeout(tryClaim, 3000); return; }
+  if (r.status === "ok") { startPicking(r); }
+  else if (r.status === "busy") { waitingScreen(me); pollTimer = setTimeout(tryClaim, 1500 + Math.random()*1000); }
+  else if (r.status === "done") { errEl.textContent = ""; home(); setTimeout(() => errEl.textContent = "That name has already picked.", 50); }
+  else { home(); }
+}
+
+// ---------- Screen 3: pick who to gift ----------
+let allPeople = [];
+async function startPicking(r) {
+  holding = true;
+  holdStart = Date.now();
+  clearTimeout(pollTimer);
+  try { const st = await rpc("santa_state"); allPeople = st.people; } catch (e) {}
+  if (lastDone) {
+    // already answered the last-year question earlier; re-apply it to this turn
+    try { const s = await rpc("santa_set_last", { p_name: me, p_token: token, p_last: myLast }); myAvoid = s.avoid || null; } catch (e) {}
+    proceed(r);
+  } else {
+    lastYearScreen(r);
+  }
+  clearInterval(heartbeat);
+  heartbeat = setInterval(async () => {
+    if (Date.now() - holdStart > 180000) {
+      await leaveTurn();
+      errEl.textContent = "Your turn timed out so the next person could go. Tap your name to try again.";
+      return;
+    }
+    try {
+      const h = await rpc("santa_claim", { p_name: me, p_token: token });
+      if (h.status === "busy") { backToQueue(); }
+    } catch (e) {}
+  }, 20000);
+}
+
+// The last three people do not choose: the server hands them a name.
+async function proceed(r) {
+  try {
+    const f = await rpc("santa_get_forced", { p_name: me, p_token: token });
+    if (f.status === "lost_turn") { backToQueue(); return; }
+    if (f.status === "ok" && f.forced) { confirmPick(f.forced, r, true); return; }
+  } catch (e) {}
+  renderPick(r);
+}
+
+function renderPick(r) {
+  const takenSet = new Set(r.taken);
+  const receiversLeft = allPeople.filter(n => n !== me && !takenSet.has(n));
+  const giversLeftOthers = r.givers_left.filter(n => n !== me);
+  // A choice is blocked if it would leave the very last giver with only themselves.
+  const blocked = new Set();
+  if (giversLeftOthers.length === 1) {
+    const y = giversLeftOthers[0];
+    // after my pick, remaining givers = [y]; remaining receivers = (all not taken) minus my choice, minus nobody else
+    const remainingAfter = (c) => allPeople.filter(n => !takenSet.has(n) && n !== c);
+    receiversLeft.forEach(c => { const rem = remainingAfter(c); if (rem.length === 1 && rem[0] === y) blocked.add(c); });
+  }
+  // Last year's person is hidden, unless they are the only choice left.
+  const nonStuck = receiversLeft.filter(n => !blocked.has(n));
+  const hideAvoid = myAvoid && nonStuck.some(n => n !== myAvoid);
+  const shown = receiversLeft.filter(n => !(hideAvoid && n === myAvoid));
+  const list = el("div", { class: "grid" });
+  shown.forEach(n => {
+    const b = el("button", { class: "name", disabled: blocked.has(n) ? "" : null }, [el("span", { text: n }), el("span", { class: "tag", text: "" })]);
+    if (!blocked.has(n)) b.addEventListener("click", () => confirmPick(n, r));
+    list.append(b);
+  });
+  const options = shown.filter(n => !blocked.has(n));
+  // Only one valid name left (the last people to enter): it is chosen for them by default.
+  if (options.length === 1) { confirmPick(options[0], r, true); return; }
+  show(
+    el("div", { class: "warn", text: "🔒 It's your turn, " + me + ". Others are waiting, so please choose within 3 minutes and don't close this page." }),
+    el("h2", { text: "Who will you gift?" }),
+    el("p", { class: "sub", text: "Only people nobody has picked yet are shown. This is final and only you will see it." }),
+    list,
+    el("div", { style: "height:12px" }),
+    el("button", { class: "ghost", text: "🎲 Surprise me", onclick: () => confirmPick(options[Math.floor(Math.random()*options.length)], r) }),
+    el("div", { style: "height:8px" }),
+    el("button", { class: "ghost", text: "← Not me, go back", onclick: leaveTurn })
+  );
+}
+
+function pinInput() {
+  return el("input", { type: "text", inputmode: "numeric", maxlength: "4", autocomplete: "off", placeholder: "4-digit PIN",
+    style: "width:100%;padding:14px;font-size:20px;letter-spacing:6px;text-align:center;border-radius:14px;border:1.5px solid #eadfd3;background:#fff;color:#2b2220;" });
+}
+
+function confirmPick(name, r, forced) {
+  const pin = pinInput();
+  show(
+    el("div", { class: "box" }, [
+      el("div", { class: "big", text: "🎁" }),
+      forced ? el("p", { class: "sub", text: "You're one of the last three to pick, so Santa chose for you. You'll be Secret Santa for" })
+             : el("p", { class: "sub", text: "You'll be Secret Santa for" }),
+      el("div", { class: "who", text: name }),
+      el("p", { class: "sub", text: "This can't be changed after you confirm." })
+    ]),
+    el("div", { style: "height:12px" }),
+    el("p", { class: "sub", text: "Make up a 4-digit PIN. If you come back later, tap your name and enter it to see who you got. Remember it!" }),
+    pin,
+    el("div", { style: "height:12px" }),
+    el("button", { class: "primary", text: forced ? "OK, lock it in" : "Yes, lock it in", onclick: () => lockIn(name, pin.value.trim()) }),
+    el("div", { style: "height:8px" }),
+    forced ? el("button", { class: "ghost", text: "← Not me, go back", onclick: leaveTurn })
+           : el("button", { class: "ghost", text: "No, choose again", onclick: () => renderPick(r) })
+  );
+}
+
+async function lockIn(name, pin) {
+  if (!/^[0-9]{4}$/.test(pin)) { errEl.textContent = "Enter a 4-digit PIN first (numbers only)."; return; }
+  let res;
+  try {
+    const sp = await rpc("santa_set_pin", { p_name: me, p_token: token, p_pin: pin });
+    if (sp.status === "lost_turn") { stopTimers(); holding = false; waitingScreen(me); tryClaim(); return; }
+    if (sp.status !== "ok") { errEl.textContent = "Enter a 4-digit PIN first (numbers only)."; return; }
+    res = await rpc("santa_pick", { p_name: me, p_token: token, p_receiver: name });
+  }
+  catch (e) { errEl.textContent = "Connection problem. Tap again."; return; }
+  if (res.status === "ok") {
+    stopTimers(); holding = false;
+    saveResult(me, name);
+    result(me, name, false, pin);
+  } else if (res.status === "taken" || res.status === "invalid") {
+    // refresh options
+    try { const r = await rpc("santa_claim", { p_name: me, p_token: token }); if (r.status === "ok") { await proceed(r); errEl.textContent = "Someone just took that one. Pick another."; return; } } catch (e) {}
+    waitingScreen(me); tryClaim();
+  } else if (res.status === "lost_turn") {
+    stopTimers(); holding = false; waitingScreen(me); tryClaim();
+  } else { home(); }
+}
+
+// ---------- Screen 4: result ----------
+function result(name, receiver, returning, pin, fromReveal) {
+  stopTimers();
+  const note = fromReveal ? "Keep it secret!"
+    : returning ? "Saved on this phone. On another phone, tap your name and enter your PIN. Keep it secret!"
+    : "Your PIN is " + pin + ". To see this again on any phone, tap your name and enter it. Don't tell anyone!";
+  show(
+    el("div", { class: "box" }, [
+      el("div", { class: "big", text: "🤫🎅" }),
+      el("p", { class: "sub", text: name + ", you are Secret Santa for" }),
+      el("div", { class: "who", text: receiver }),
+      el("p", { class: "sub", text: note })
+    ]),
+    el("div", { style: "height:12px" }),
+    el("button", { class: "ghost", text: "Back to the list", onclick: () => { try { localStorage.removeItem("santa_result"); } catch (e) {} home(); } })
+  );
+}
+
+// ---------- Coming back: enter your PIN to see who you got ----------
+function revealScreen(name) {
+  const pin = pinInput();
+  const go = el("button", { class: "primary", text: "Show my Secret Santa", onclick: async () => {
+    const v = pin.value.trim();
+    if (!/^[0-9]{4}$/.test(v)) { errEl.textContent = "Enter your 4-digit PIN."; return; }
+    let r;
+    try { r = await rpc("santa_reveal", { p_name: name, p_pin: v }); }
+    catch (e) { errEl.textContent = "Connection problem. Tap again."; return; }
+    if (r.status === "ok") { result(name, r.receiver, false, null, true); }
+    else if (r.status === "wrong_pin") { errEl.textContent = "Wrong PIN. " + r.tries_left + " " + (r.tries_left === 1 ? "try" : "tries") + " left."; }
+    else if (r.status === "locked") { errEl.textContent = "Too many wrong tries. Wait 10 minutes and try again, or ask the host."; }
+    else if (r.status === "no_pin") { errEl.textContent = "No PIN was set for this name. Ask the host."; }
+    else { home(); }
+  } });
+  show(
+    el("button", { class: "back", text: "← Back", onclick: home }),
+    el("h2", { text: "Welcome back, " + name }),
+    el("p", { class: "sub", text: "You've already picked. Enter your 4-digit PIN to see who you got." }),
+    pin,
+    el("div", { style: "height:14px" }),
+    go
+  );
+}
+
+// ---------- Snow ----------
+(function snow() {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const marks = ["❄", "❅", "❆", "•"];
+  for (let i = 0; i < 26; i++) {
+    const f = document.createElement("div");
+    f.className = "flake";
+    f.textContent = marks[i % marks.length];
+    f.style.left = (Math.random() * 100) + "vw";
+    f.style.fontSize = (10 + Math.random() * 16) + "px";
+    f.style.animationDuration = (9 + Math.random() * 12) + "s";
+    f.style.animationDelay = (-Math.random() * 20) + "s";
+    document.body.appendChild(f);
+  }
+})();
+
+// ---------- Countdown until the page opens ----------
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function countdownScreen(opensMs) {
+  stopTimers();
+  const cells = {};
+  const row = el("div", { class: "count" });
+  [["d", "days"], ["h", "hours"], ["m", "mins"], ["s", "secs"]].forEach(([k, label]) => {
+    const b = el("b", { text: "00" });
+    cells[k] = b;
+    row.append(el("div", { class: "cd" }, [b, el("span", { text: label })]));
+  });
+  let when = "";
+  try { when = new Date(opensMs).toLocaleString("en-SG", { timeZone: "Asia/Singapore", weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + " Singapore time"; } catch (e) {}
+  show(
+    el("div", { class: "box" }, [
+      el("div", { class: "tree", text: "🎄" }),
+      el("h2", { text: "Santa is still packing…" }),
+      el("p", { class: "sub", text: when ? "Picking opens " + when + "." : "Picking opens soon." }),
+      row,
+      el("p", { class: "sub", text: "Keep this page open. It switches on by itself when the countdown ends, and the first people in go first." })
+    ])
+  );
+  let fired = false;
+  const tick = async () => {
+    const left = opensMs - serverNow();
+    if (left > 0) {
+      const t = Math.floor(left / 1000);
+      cells.d.textContent = pad2(Math.floor(t / 86400));
+      cells.h.textContent = pad2(Math.floor((t % 86400) / 3600));
+      cells.m.textContent = pad2(Math.floor((t % 3600) / 60));
+      cells.s.textContent = pad2(t % 60);
+      return;
+    }
+    if (fired) return;
+    fired = true;
+    clearInterval(cdTimer); cdTimer = null;
+    ["d", "h", "m", "s"].forEach(k => cells[k].textContent = "00");
+    // confirm with the server clock before letting anyone in
+    try {
+      const st = await rpc("santa_state");
+      syncClock(st.now_ms);
+      if (st.opens_ms > st.now_ms) { countdownScreen(st.opens_ms); return; }
+    } catch (e) {}
+    fireworks(() => home());
+  };
+  cdTimer = setInterval(tick, 250);
+  tick();
+}
+
+// ---------- Christmas fireworks ----------
+function fireworks(done) {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) { done(); return; }
+  const cv = document.createElement("canvas");
+  cv.id = "fx";
+  const msg = el("div", { class: "fxmsg", text: "🎄 It's time! 🎁" });
+  document.body.append(cv, msg);
+  const ctx = cv.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.width = Math.floor(innerWidth * dpr), H = cv.height = Math.floor(innerHeight * dpr);
+  const colors = ["#e53935", "#43a047", "#ffd54f", "#ffffff", "#ff8a65", "#81c784"];
+  let parts = [];
+  const burst = () => {
+    const x = (0.15 + Math.random() * 0.7) * W, y = (0.12 + Math.random() * 0.4) * H;
+    const c1 = colors[Math.floor(Math.random() * colors.length)], c2 = colors[Math.floor(Math.random() * colors.length)];
+    for (let i = 0; i < 70; i++) {
+      const a = Math.random() * Math.PI * 2, v = (1 + Math.random() * 4.5) * dpr;
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color: i % 2 ? c1 : c2, r: (1.4 + Math.random() * 1.8) * dpr });
+    }
+  };
+  burst();
+  const launcher = setInterval(burst, 380);
+  const t0 = performance.now();
+  let raf;
+  const frame = (now) => {
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+    parts = parts.filter(p => p.life > 0.02);
+    parts.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.045 * dpr; p.vx *= 0.99; p.life *= 0.975;
+      ctx.globalAlpha = Math.max(p.life, 0);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    if (now - t0 < 4600) { raf = requestAnimationFrame(frame); }
+    else { cleanup(); }
+  };
+  const cleanup = () => {
+    clearInterval(launcher); cancelAnimationFrame(raf);
+    cv.remove(); msg.remove();
+    done();
+  };
+  setTimeout(() => clearInterval(launcher), 3600);
+  raf = requestAnimationFrame(frame);
+}
+
+window.addEventListener("pagehide", () => {
+  if (holding) {
+    try { fetch(SUPABASE_URL + "/rest/v1/rpc/santa_release", { method: "POST", keepalive: true, headers: { "apikey": SUPABASE_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ p_token: token }) }); } catch (e) {}
+  }
+});
+
+home();
+</script>
+</body>
+</html>
